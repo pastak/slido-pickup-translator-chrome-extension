@@ -1,0 +1,109 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1f1f1f;
+  --muted: #6b6b6b;
+  --line: #e3e3e3;
+  --accent: #1a73e8;
+  --card: #f6f8fc;
+  --q-size: 40px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1f1f1f;
+    --fg: #e8e8e8;
+    --muted: #a0a0a0;
+    --line: #3a3a3a;
+    --accent: #8ab4f8;
+    --card: #2a2b2e;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  line-height: 1.5;
+}
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.title { font-weight: 600; }
+.size { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.size input { width: 100px; }
+
+.status {
+  margin: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.status p { margin: 0 0 8px; }
+.status p:last-child { margin-bottom: 0; }
+.status progress { width: 100%; }
+.status button {
+  font: inherit;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--bg);
+  cursor: pointer;
+}
+
+main { padding: 12px; }
+
+.current {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--card);
+}
+.placeholder { margin: 0; color: var(--muted); font-size: 14px; }
+
+.lang-label {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .05em;
+  color: var(--muted);
+}
+.q-text {
+  margin: 0;
+  font-size: var(--q-size);
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.q-block + .q-block {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.q-translated.pending { color: var(--muted); font-weight: 400; }
+.q-translated.error { color: #d93025; font-size: 14px; font-weight: 400; }
+.meta { margin-top: 12px; font-size: 12px; color: var(--muted); }
+
+.history { margin-top: 16px; }
+.history summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.history ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.history li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.history li .h-tr { color: var(--muted); }
