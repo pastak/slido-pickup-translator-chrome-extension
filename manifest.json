@@ -1,25 +1,21 @@
 {
   "manifest_version": 3,
   "name": "Slido Question Translator",
-  "version": "0.1.0",
-  "description": "Slidoのウォール画面でピックアップされた質問を検出し、Chrome内蔵のTranslator APIで翻訳してサイドパネルに日英併記で表示します。",
+  "version": "0.2.0",
+  "description": "Slidoのウォール画面でピックアップされた質問を検出し、Chrome内蔵のTranslator APIで翻訳して画面内の最前面に表示します。",
   "minimum_chrome_version": "138",
-  "permissions": ["sidePanel", "storage"],
+  "permissions": ["storage"],
   "action": {
-    "default_title": "Slido翻訳パネルを開く"
+    "default_title": "翻訳オーバーレイの表示/非表示"
   },
   "background": {
     "service_worker": "service-worker.js"
-  },
-  "side_panel": {
-    "default_path": "sidepanel/sidepanel.html"
   },
   "content_scripts": [
     {
       "matches": ["https://wall.sli.do/*"],
       "js": ["content.js"],
-      "run_at": "document_idle",
-      "all_frames": true
+      "run_at": "document_idle"
     }
   ]
 }

@@ -1,64 +1,379 @@
 // Slido ウォール画面でピックアップ（ハイライト）された質問を監視し、
-// 変化があれば chrome.storage.local に書き込む。サイドパネルは storage の変更を購読する。
+// Chrome 内蔵 Translator API で翻訳して、画面内の最前面に浮かぶ
+// 移動・リサイズ可能なオーバーレイに表示する。
 
 (() => {
+  if (window.__slidoTranslatorLoaded) return;
+  window.__slidoTranslatorLoaded = true;
+
   const HIGHLIGHTED_SELECTOR =
     '[data-testid="question-on-wall"].card--highlighted, .card--question.card--highlighted';
   const POLL_INTERVAL_MS = 1000;
+  const JA_PATTERN = /[぀-ヿ㐀-鿿ｦ-ﾟ]/;
+  const MIN_W = 200;
+  const MIN_H = 100;
+  const DEFAULTS = {
+    visible: true,
+    fontSize: 40,
+    rect: { left: 24, top: 24, width: 560, height: 240 },
+  };
 
+  // ---------- 状態 ----------
+  let settings = structuredClone(DEFAULTS);
   let lastText = null;
+  let renderToken = 0;
+  const translators = new Map();
+  const translationCache = new Map();
 
-  function readHighlightedQuestion() {
-    const card = document.querySelector(HIGHLIGHTED_SELECTOR);
-    if (!card) return null;
-    const textEl = card.querySelector('.card__body__text');
-    const text = (textEl?.innerText ?? '').trim();
-    if (!text) return null;
-    const author = (card.querySelector('.author__name')?.innerText ?? '').trim();
-    return { text, author };
+  // ---------- オーバーレイ構築 ----------
+  // popover="manual" でトップレイヤーに置くことで、z-index に関係なく最前面に出す
+  const host = document.createElement('div');
+  host.setAttribute('popover', 'manual');
+  host.id = 'slido-translator-overlay';
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `
+    <style>
+      :host {
+        all: initial;
+        position: fixed !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        background: transparent !important;
+        overflow: visible !important;
+        box-sizing: border-box;
+      }
+      .panel {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+        box-sizing: border-box;
+        background: rgba(20, 20, 24, 0.88);
+        color: #fff;
+        border: 1px solid rgba(255,255,255,0.18);
+        border-radius: 12px;
+        box-shadow: 0 8px 32px rgba(0,0,0,0.35);
+        font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+        line-height: 1.45;
+        overflow: hidden;
+        backdrop-filter: blur(6px);
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        font-size: 12px;
+        color: rgba(255,255,255,0.75);
+        background: rgba(255,255,255,0.06);
+        cursor: move;
+        user-select: none;
+        touch-action: none;
+        flex: none;
+      }
+      .bar .title { flex: 1; font-weight: 600; }
+      .bar button {
+        all: unset;
+        cursor: pointer;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 4px;
+        text-align: center;
+        border-radius: 4px;
+        font-size: 13px;
+        color: rgba(255,255,255,0.85);
+      }
+      .bar button:hover { background: rgba(255,255,255,0.15); }
+      .body {
+        flex: 1;
+        overflow: auto;
+        padding: 12px 16px;
+      }
+      .text {
+        margin: 0;
+        font-size: var(--q-size, 40px);
+        font-weight: 600;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .muted { color: rgba(255,255,255,0.55); font-weight: 400; font-size: 14px; }
+      .error { color: #ff8a80; font-weight: 400; font-size: 14px; }
+      .prepare {
+        all: unset;
+        cursor: pointer;
+        margin-top: 8px;
+        padding: 6px 12px;
+        border-radius: 6px;
+        background: #8ab4f8;
+        color: #111;
+        font-size: 13px;
+      }
+      progress { width: 100%; margin-top: 8px; }
+      .grip {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        width: 18px;
+        height: 18px;
+        cursor: nwse-resize;
+        touch-action: none;
+        background:
+          linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.35) 50%, rgba(255,255,255,0.35) 60%,
+          transparent 60%, transparent 70%, rgba(255,255,255,0.35) 70%, rgba(255,255,255,0.35) 80%, transparent 80%);
+      }
+    </style>
+    <div class="panel">
+      <div class="bar">
+        <span class="title">Slido 翻訳</span>
+        <button type="button" data-act="smaller" title="文字を小さく">A−</button>
+        <button type="button" data-act="larger" title="文字を大きく">A＋</button>
+        <button type="button" data-act="close" title="隠す（拡張アイコンで再表示）">×</button>
+      </div>
+      <div class="body"><p class="text muted">ピックアップされた質問を待っています…</p></div>
+      <div class="grip" title="ドラッグでリサイズ"></div>
+    </div>
+  `;
+  const bar = shadow.querySelector('.bar');
+  const body = shadow.querySelector('.body');
+  const grip = shadow.querySelector('.grip');
+
+  function applyRect() {
+    const r = settings.rect;
+    const maxW = Math.max(MIN_W, window.innerWidth);
+    const maxH = Math.max(MIN_H, window.innerHeight);
+    r.width = Math.min(Math.max(r.width, MIN_W), maxW);
+    r.height = Math.min(Math.max(r.height, MIN_H), maxH);
+    r.left = Math.min(Math.max(r.left, 0), window.innerWidth - Math.min(r.width, 80));
+    r.top = Math.min(Math.max(r.top, 0), window.innerHeight - 32);
+    Object.assign(host.style, {
+      left: `${r.left}px`,
+      top: `${r.top}px`,
+      right: 'auto',
+      bottom: 'auto',
+      width: `${r.width}px`,
+      height: `${r.height}px`,
+    });
+  }
+  function applyFontSize() {
+    host.style.setProperty('--q-size', `${settings.fontSize}px`);
   }
 
-  async function check() {
-    const q = readHighlightedQuestion();
-    const text = q?.text ?? '';
-    if (text === lastText) return;
-    lastText = text;
+  async function save() {
     try {
-      await chrome.storage.local.set({
-        currentQuestion: q
-          ? { text: q.text, author: q.author, detectedAt: Date.now(), pageUrl: location.href }
-          : null,
-      });
-    } catch (err) {
-      // 拡張機能の再読み込み後などでコンテキストが無効になった場合は監視を止める
-      console.warn('[Slido Translator] storage write failed:', err);
-      stop();
+      await chrome.storage.local.set({ overlay: settings });
+    } catch {
+      /* 拡張の再読み込み後などは無視 */
     }
   }
 
-  // DOM 変化に即応しつつ、取りこぼし対策として定期ポーリングも行う
-  let scheduled = false;
-  const observer = new MutationObserver(() => {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(() => {
-      scheduled = false;
-      check();
-    });
-  });
-  observer.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ['class'],
-  });
-  const timer = setInterval(check, POLL_INTERVAL_MS);
-
-  function stop() {
-    observer.disconnect();
-    clearInterval(timer);
+  function bringToFront() {
+    if (!settings.visible || !host.isConnected) return;
+    // トップレイヤー内で最後に追加された要素が最前面になるので出し直す
+    if (host.matches(':popover-open')) host.hidePopover();
+    host.showPopover();
   }
 
-  check();
+  function setVisible(v) {
+    settings.visible = v;
+    if (v) bringToFront();
+    else if (host.matches(':popover-open')) host.hidePopover();
+    save();
+  }
+
+  // ---------- ドラッグ移動 ----------
+  function dragHandler(el, onMove) {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      e.preventDefault();
+      el.setPointerCapture(e.pointerId);
+      const start = { x: e.clientX, y: e.clientY, ...settings.rect };
+      const move = (ev) => {
+        onMove(start, ev.clientX - start.x, ev.clientY - start.y);
+        applyRect();
+      };
+      const up = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+        save();
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    });
+  }
+  dragHandler(bar, (s, dx, dy) => {
+    settings.rect.left = s.left + dx;
+    settings.rect.top = s.top + dy;
+  });
+  dragHandler(grip, (s, dx, dy) => {
+    settings.rect.width = s.width + dx;
+    settings.rect.height = s.height + dy;
+  });
+
+  bar.addEventListener('click', (e) => {
+    const act = e.target.closest('button')?.dataset.act;
+    if (act === 'close') setVisible(false);
+    if (act === 'smaller' || act === 'larger') {
+      settings.fontSize = Math.min(160, Math.max(12, settings.fontSize + (act === 'larger' ? 4 : -4)));
+      applyFontSize();
+      save();
+    }
+  });
+
+  window.addEventListener('resize', applyRect);
+  document.addEventListener('fullscreenchange', bringToFront);
+
+  // ---------- 翻訳 ----------
+  function detectPair(text) {
+    return JA_PATTERN.test(text)
+      ? { source: 'ja', target: 'en' }
+      : { source: 'en', target: 'ja' };
+  }
+
+  async function getTranslator(source, target, onProgress) {
+    if (!('Translator' in self)) {
+      throw new Error('このブラウザでは Translator API が使えません（Chrome 138 以降のデスクトップ版が必要です）。');
+    }
+    const key = `${source}>${target}`;
+    if (translators.has(key)) return translators.get(key);
+    const availability = await Translator.availability({ sourceLanguage: source, targetLanguage: target });
+    if (availability === 'unavailable') {
+      throw new Error(`${source} → ${target} の翻訳はこの環境では利用できません。`);
+    }
+    if (availability !== 'available' && !navigator.userActivation.isActive) {
+      const e = new Error('翻訳モデルのダウンロードが必要です。');
+      e.needsGesture = true;
+      throw e;
+    }
+    const promise = Translator.create({
+      sourceLanguage: source,
+      targetLanguage: target,
+      monitor(m) {
+        m.addEventListener('downloadprogress', (ev) => onProgress?.(ev.loaded));
+      },
+    });
+    translators.set(key, promise);
+    try {
+      return await promise;
+    } catch (err) {
+      translators.delete(key);
+      if (err?.name === 'NotAllowedError') {
+        const e = new Error('翻訳モデルのダウンロードが必要です。');
+        e.needsGesture = true;
+        throw e;
+      }
+      throw err;
+    }
+  }
+
+  function el(tag, props) {
+    return Object.assign(document.createElement(tag), props);
+  }
+
+  async function render(text) {
+    const token = ++renderToken;
+    if (!text) {
+      body.replaceChildren(el('p', { className: 'text muted', textContent: '現在ピックアップされている質問はありません。' }));
+      return;
+    }
+    const { source, target } = detectPair(text);
+    if (translationCache.has(text)) {
+      body.replaceChildren(el('p', { className: 'text', lang: target, textContent: translationCache.get(text) }));
+      return;
+    }
+    body.replaceChildren(el('p', { className: 'text muted', textContent: '翻訳中…' }));
+    try {
+      const translator = await getTranslator(source, target);
+      const result = await translator.translate(text);
+      translationCache.set(text, result);
+      if (token !== renderToken) return;
+      body.replaceChildren(el('p', { className: 'text', lang: target, textContent: result }));
+    } catch (err) {
+      if (token !== renderToken) return;
+      const msg = el('p', { className: 'error', textContent: err.message });
+      if (!err.needsGesture) {
+        body.replaceChildren(msg);
+        return;
+      }
+      // モデルのダウンロードにはユーザー操作（クリック）が必要
+      const btn = el('button', { className: 'prepare', type: 'button', textContent: '翻訳モデルを準備する' });
+      const progress = el('progress', { max: 1, value: 0, hidden: true });
+      btn.addEventListener('click', async () => {
+        btn.hidden = true;
+        progress.hidden = false;
+        try {
+          const onProgress = (v) => { progress.value = v; };
+          await Promise.all([getTranslator('ja', 'en', onProgress), getTranslator('en', 'ja', onProgress)]);
+          render(lastText);
+        } catch (e) {
+          msg.textContent = e.message;
+          btn.hidden = false;
+          progress.hidden = true;
+        }
+      });
+      body.replaceChildren(msg, btn, progress);
+    }
+  }
+
+  // ---------- 質問の監視 ----------
+  function readHighlightedQuestion() {
+    const card = document.querySelector(HIGHLIGHTED_SELECTOR);
+    return (card?.querySelector('.card__body__text')?.innerText ?? '').trim();
+  }
+
+  function check() {
+    if (!host.isConnected) {
+      document.body?.append(host);
+      bringToFront();
+    }
+    const text = readHighlightedQuestion();
+    if (text === lastText) return;
+    lastText = text;
+    render(text);
+  }
+
+  // ---------- 拡張アイコンからの表示切り替え ----------
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type === 'toggle-overlay') {
+      setVisible(!settings.visible);
+      sendResponse({ visible: settings.visible });
+    }
+  });
+
+  // ---------- 起動 ----------
+  (async () => {
+    try {
+      const { overlay } = await chrome.storage.local.get('overlay');
+      if (overlay) settings = { ...structuredClone(DEFAULTS), ...overlay, rect: { ...DEFAULTS.rect, ...overlay.rect } };
+    } catch {
+      /* 既定値で続行 */
+    }
+    applyRect();
+    applyFontSize();
+    document.body.append(host);
+    if (settings.visible) bringToFront();
+
+    let scheduled = false;
+    new MutationObserver((mutations) => {
+      // 自分のオーバーレイ内の変化は無視
+      if (mutations.every((m) => host.contains(m.target))) return;
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        check();
+      });
+    }).observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    setInterval(check, POLL_INTERVAL_MS);
+    check();
+  })();
 })();
