@@ -269,6 +269,24 @@
     }
   }
 
+  // 親ページが allow="translator" を付けていない iframe の中では Translator API が使えない。
+  // その場合は拡張機能の offscreen document に翻訳を依頼する。
+  const translateInPage =
+    'Translator' in self &&
+    (document.featurePolicy?.allowsFeature?.('translator') ?? window.top === window);
+
+  async function translateText(text, source, target) {
+    if (translateInPage) {
+      const translator = await getTranslator(source, target);
+      return translator.translate(text);
+    }
+    const res = await chrome.runtime.sendMessage({ type: 'translate', text, source, target });
+    if (res?.ok) return res.result;
+    const e = new Error(res?.error ?? '翻訳に失敗しました。');
+    e.needsGesture = !!res?.needsSetup;
+    throw e;
+  }
+
   function el(tag, props) {
     return Object.assign(document.createElement(tag), props);
   }
@@ -286,8 +304,7 @@
     }
     body.replaceChildren(el('p', { className: 'text muted', textContent: '翻訳中…' }));
     try {
-      const translator = await getTranslator(source, target);
-      const result = await translator.translate(text);
+      const result = await translateText(text, source, target);
       translationCache.set(text, result);
       if (token !== renderToken) return;
       body.replaceChildren(el('p', { className: 'text', lang: target, textContent: result }));
@@ -302,6 +319,18 @@
       const btn = el('button', { className: 'prepare', type: 'button', textContent: '翻訳モデルを準備する' });
       const progress = el('progress', { max: 1, value: 0, hidden: true });
       btn.addEventListener('click', async () => {
+        if (!translateInPage) {
+          // iframe 内ではダウンロードを始められないので、拡張機能の準備ページを開く
+          if (btn.dataset.setupOpened) {
+            render(lastText);
+            return;
+          }
+          btn.dataset.setupOpened = '1';
+          await chrome.runtime.sendMessage({ type: 'open-setup' });
+          msg.textContent = '開いたタブでモデルを準備してから、この画面に戻ってください。';
+          btn.textContent = '準備できたので再試行';
+          return;
+        }
         btn.hidden = true;
         progress.hidden = false;
         try {

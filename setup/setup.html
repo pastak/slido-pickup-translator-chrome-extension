@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slido Translator セットアップ</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      padding: 32px 16px;
+      font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+      line-height: 1.6;
+      background: Canvas;
+      color: CanvasText;
+    }
+    main { max-width: 560px; margin: 0 auto; }
+    h1 { font-size: 20px; }
+    ul { padding-left: 0; list-style: none; }
+    li { display: flex; gap: 12px; align-items: center; padding: 6px 0; }
+    li span:first-child { width: 120px; }
+    progress { flex: 1; }
+    button { font: inherit; padding: 8px 16px; cursor: pointer; }
+    #message { min-height: 1.6em; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>翻訳モデルの準備</h1>
+    <p>iframe 内に埋め込まれた Slido 画面を翻訳するには、先にここで翻訳モデルをダウンロードしておく必要があります。</p>
+    <ul>
+      <li><span>日本語 → 英語</span><progress id="p-ja-en" max="1" value="0"></progress><span id="s-ja-en"></span></li>
+      <li><span>英語 → 日本語</span><progress id="p-en-ja" max="1" value="0"></progress><span id="s-en-ja"></span></li>
+    </ul>
+    <button id="download" type="button">ダウンロードする</button>
+    <p id="message"></p>
+  </main>
+  <script src="setup.js" type="module"></script>
+</body>
+</html>
