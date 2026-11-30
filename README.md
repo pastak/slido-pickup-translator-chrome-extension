@@ -33,3 +33,7 @@ Requirement: desktop Chrome 138 or later.
 - `setup/`: page for downloading the translation models with a click.
 
 If Slido changes its DOM, update `HIGHLIGHTED_SELECTOR` in `content.js`.
+
+## License
+
+[MIT](LICENSE)
