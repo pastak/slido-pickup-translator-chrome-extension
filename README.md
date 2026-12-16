@@ -6,6 +6,10 @@ This extension translates the question that is picked up (highlighted) on a Slid
 - Only the translation is shown, since the original text is already on the Slido screen.
 - Drag the title bar to move the box, and drag the bottom-right corner to resize it. Use A− / A＋ to change the text size. Position, size and text size are remembered.
 - × hides the box; click the extension icon to show or hide it again.
+- Instead of the translation, the box can show any text you type (for example a break notice):
+  - In the box: click ✎, type the text, then "このテキストを表示" (or Ctrl/⌘+Enter). "翻訳表示に戻す" switches back to the translation.
+  - From another tab: open the extension's options page (right-click the extension icon → オプション) and set the text there, so you don't type on the projected screen.
+  - The text is shared through `chrome.storage.local`, so every open Slido screen, including ones in iframes, updates at once.
 - The page is watched with a MutationObserver plus a check every second. When the picked-up question changes, the box updates on its own.
 - It also works when the Slido wall is embedded in an `<iframe>` on another page (for example the player page of pastak/movie-player). The box is drawn inside that iframe, so it hides together with it.
 
@@ -31,6 +35,7 @@ Requirement: desktop Chrome 138 or later.
 - `service-worker.js`: toggles the box when the extension icon is clicked (in every frame), creates the offscreen document and relays translation requests from iframes, and opens the setup page.
 - `offscreen/`: translates text for iframes that are not allowed to use the Translator API.
 - `setup/`: page for downloading the translation models with a click.
+- `control/`: options page for switching between the translation and custom text.
 
 If Slido changes its DOM, update `HIGHLIGHTED_SELECTOR` in `content.js`.
 

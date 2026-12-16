@@ -20,6 +20,9 @@
 
   // ---------- 状態 ----------
   let settings = structuredClone(DEFAULTS);
+  // 表示内容: 'translation' はピックアップ質問の翻訳、'custom' は任意のテキスト
+  let display = { mode: 'translation', customText: '' };
+  let editing = false;
   let lastText = null;
   let renderToken = 0;
   const translators = new Map();
@@ -111,6 +114,23 @@
         font-size: 13px;
       }
       progress { width: 100%; margin-top: 8px; }
+      .editor { display: flex; flex-direction: column; gap: 8px; height: 100%; }
+      .editor textarea {
+        flex: 1;
+        min-height: 48px;
+        box-sizing: border-box;
+        padding: 8px;
+        border: 1px solid rgba(255,255,255,0.3);
+        border-radius: 6px;
+        background: rgba(0,0,0,0.35);
+        color: #fff;
+        font: inherit;
+        font-size: 16px;
+        resize: none;
+      }
+      .editor .row { display: flex; gap: 8px; flex-wrap: wrap; }
+      .editor .row .prepare { margin-top: 0; }
+      .editor .row .secondary { background: rgba(255,255,255,0.15); color: #fff; }
       .grip {
         position: absolute;
         right: 0;
@@ -127,6 +147,7 @@
     <div class="panel">
       <div class="bar">
         <span class="title">Slido 翻訳</span>
+        <button type="button" data-act="edit" title="翻訳の代わりに任意のテキストを表示">✎</button>
         <button type="button" data-act="smaller" title="文字を小さく">A−</button>
         <button type="button" data-act="larger" title="文字を大きく">A＋</button>
         <button type="button" data-act="close" title="隠す（拡張アイコンで再表示）">×</button>
@@ -137,6 +158,7 @@
   `;
   const bar = shadow.querySelector('.bar');
   const body = shadow.querySelector('.body');
+  const titleEl = shadow.querySelector('.title');
   const grip = shadow.querySelector('.grip');
 
   function applyRect() {
@@ -216,6 +238,7 @@
   bar.addEventListener('click', (e) => {
     const act = e.target.closest('button')?.dataset.act;
     if (act === 'close') setVisible(false);
+    if (act === 'edit') openEditor();
     if (act === 'smaller' || act === 'larger') {
       settings.fontSize = Math.min(160, Math.max(12, settings.fontSize + (act === 'larger' ? 4 : -4)));
       applyFontSize();
@@ -291,7 +314,66 @@
     return Object.assign(document.createElement(tag), props);
   }
 
+  // ---------- 任意テキスト ----------
+  function showContent() {
+    if (editing) return;
+    titleEl.textContent = display.mode === 'custom' ? 'テキスト表示' : 'Slido 翻訳';
+    if (display.mode === 'custom') {
+      ++renderToken; // 実行中の翻訳結果で上書きしない
+      body.replaceChildren(el('p', { className: 'text', textContent: display.customText }));
+    } else {
+      render(lastText);
+    }
+  }
+
+  async function setDisplay(next) {
+    display = { ...display, ...next };
+    showContent();
+    try {
+      // 他のタブ・iframe のオーバーレイにも storage.onChanged で反映される
+      await chrome.storage.local.set({ display });
+    } catch {
+      /* 拡張の再読み込み後などは無視 */
+    }
+  }
+
+  function openEditor() {
+    if (editing) return;
+    editing = true;
+    ++renderToken;
+    const textarea = el('textarea', {
+      value: display.customText,
+      placeholder: '表示したいテキストを入力（Ctrl/⌘+Enter で表示）',
+    });
+    const show = el('button', { type: 'button', className: 'prepare', textContent: 'このテキストを表示' });
+    const back = el('button', { type: 'button', className: 'prepare secondary', textContent: '翻訳表示に戻す' });
+    const cancel = el('button', { type: 'button', className: 'prepare secondary', textContent: 'キャンセル' });
+    const row = el('div', { className: 'row' });
+    row.append(show, back, cancel);
+    const editor = el('div', { className: 'editor' });
+    editor.append(textarea, row);
+    // Slido 側のキーボードショートカットに入力を奪われないようにする
+    for (const type of ['keydown', 'keyup', 'keypress']) {
+      editor.addEventListener(type, (e) => e.stopPropagation());
+    }
+    const close = (next) => {
+      editing = false;
+      if (next) setDisplay(next);
+      else showContent();
+    };
+    show.addEventListener('click', () => close({ mode: 'custom', customText: textarea.value }));
+    back.addEventListener('click', () => close({ mode: 'translation' }));
+    cancel.addEventListener('click', () => close(null));
+    textarea.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) show.click();
+      if (e.key === 'Escape') cancel.click();
+    });
+    body.replaceChildren(editor);
+    textarea.focus();
+  }
+
   async function render(text) {
+    if (editing || display.mode !== 'translation') return;
     const token = ++renderToken;
     if (!text) {
       body.replaceChildren(el('p', { className: 'text muted', textContent: '現在ピックアップされている質問はありません。' }));
@@ -364,6 +446,12 @@
     render(text);
   }
 
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local' || !changes.display) return;
+    display = { mode: 'translation', customText: '', ...changes.display.newValue };
+    showContent();
+  });
+
   // ---------- 拡張アイコンからの表示切り替え ----------
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === 'toggle-overlay') {
@@ -377,6 +465,8 @@
     try {
       const { overlay } = await chrome.storage.local.get('overlay');
       if (overlay) settings = { ...structuredClone(DEFAULTS), ...overlay, rect: { ...DEFAULTS.rect, ...overlay.rect } };
+      const stored = await chrome.storage.local.get('display');
+      if (stored.display) display = { ...display, ...stored.display };
     } catch {
       /* 既定値で続行 */
     }
@@ -404,5 +494,6 @@
     });
     setInterval(check, POLL_INTERVAL_MS);
     check();
+    showContent();
   })();
 })();
